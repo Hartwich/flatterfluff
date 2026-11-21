@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import type { SupportedLanguage } from "@open-party-lab/game-core";
 import { flatterfluffManifest } from "../manifest.js";
 import type {
   FlatterfluffGameEvent,
@@ -18,7 +19,7 @@ interface HostAppStateLike {
     phase?: string;
   } | null;
   room?: {
-    language?: "de" | "en";
+    language?: SupportedLanguage;
   } | null;
 }
 
@@ -59,7 +60,7 @@ export class FlatterfluffHostScene extends Phaser.Scene {
   private targetSprites = new Map<string, Phaser.GameObjects.Image>();
   private visualEventIds = new Set<number>();
   private state: FlatterfluffState | null = null;
-  private language: "de" | "en" = "de";
+  private language: SupportedLanguage = "de";
   private readonly audio = new FlatterfluffAudioRig();
 
   constructor() {
@@ -259,8 +260,15 @@ export class FlatterfluffHostScene extends Phaser.Scene {
       .setPosition(width / 2, compact ? 8 : 12)
       .setFontSize(compact ? 42 : 58)
       .setVisible(width >= 900);
+    const words = {
+      de: { time: "ZEIT", endless: "ENDLOS", timed: "ZEITJAGD", score: "PUNKTE", reload: "NACHLADEN", ammo: "MUNITION!" },
+      en: { time: "TIME", endless: "ENDLESS", timed: "TIMED", score: "SCORE", reload: "RELOADING", ammo: "AMMO!" },
+      es: { time: "TIEMPO", endless: "SIN FIN", timed: "CON TIEMPO", score: "PUNTOS", reload: "RECARGANDO", ammo: "¡MUNICIÓN!" },
+      fr: { time: "TEMPS", endless: "SANS FIN", timed: "CHRONO", score: "SCORE", reload: "RECHARGEMENT", ammo: "MUNITIONS !" },
+      "pt-BR": { time: "TEMPO", endless: "SEM FIM", timed: "CRONOMETRADO", score: "PONTOS", reload: "RECARREGANDO", ammo: "MUNIÇÃO!" }
+    }[this.language];
     this.timerLabel
-      ?.setText(this.language === "en" ? "TIME" : "ZEIT")
+      ?.setText(words.time)
       .setPosition(margin + leftWidth / 2 + (compact ? 14 : 18), top + 8)
       .setFontSize(compact ? 15 : 17);
     this.timerText
@@ -270,17 +278,13 @@ export class FlatterfluffHostScene extends Phaser.Scene {
     this.modeText
       ?.setText(
         state.mode === "endless"
-          ? this.language === "en"
-            ? "ENDLESS"
-            : "ENDLOS"
-          : this.language === "en"
-            ? "TIMED"
-            : "ZEITJAGD"
+          ? words.endless
+          : words.timed
       )
       .setPosition(margin + leftWidth / 2, top + (compact ? 69 : 82))
       .setFontSize(compact ? 13 : 15);
     this.scoreboardLabel
-      ?.setText(this.language === "en" ? "SCORE" : "PUNKTE")
+      ?.setText(words.score)
       .setPosition(width - boardWidth / 2 - margin, top + 8)
       .setFontSize(compact ? 14 : 16);
 
@@ -316,7 +320,7 @@ export class FlatterfluffHostScene extends Phaser.Scene {
       this.ammoTexts[index]
         .setVisible(true)
         .setText(
-          `${player.name.slice(0, compact ? 9 : 14)}  ${player.reloadEndsAt ? (this.language === "en" ? "RELOADING" : "NACHLADEN") : player.score}`
+          `${player.name.slice(0, compact ? 9 : 14)}  ${player.reloadEndsAt ? words.reload : player.score}`
         )
         .setColor(player.color)
         .setPosition(ammoPanelX + 16, rowY)
@@ -420,11 +424,9 @@ export class FlatterfluffHostScene extends Phaser.Scene {
       onComplete: () => effect.destroy()
     });
 
-    const label =
+      const label =
       event.kind === "ammo"
-        ? this.language === "en"
-          ? "AMMO!"
-          : "MUNITION!"
+        ? ({ de: "MUNITION!", en: "AMMO!", es: "¡MUNICIÓN!", fr: "MUNITIONS !", "pt-BR": "MUNIÇÃO!" })[this.language]
         : event.kind === "armor"
           ? `+${event.points ?? 0}  KLONK!`
           : `+${event.points ?? 0}`;

@@ -299,10 +299,13 @@ function createRuntimeState(context: ServerGameContext): RuntimeState {
   let state: RuntimeState = {
     ...createBaseRoundState("round_intro", context.now, {
       durationMs: phaseTimings.roundIntroMs,
-      message:
-        context.language === "en"
-          ? "Winged sweets are gathering over the sugar prairie."
-          : "Gefluegelte Suessigkeiten sammeln sich ueber der Zuckerpraerie."
+      message: ({
+        de: "Geflügelte Süßigkeiten sammeln sich über der Zuckerprärie.",
+        en: "Winged sweets are gathering over the sugar prairie.",
+        es: "Los dulces alados se reúnen sobre la pradera de azúcar.",
+        fr: "Les friandises ailées se rassemblent au-dessus de la prairie sucrée.",
+        "pt-BR": "Doces alados estão se reunindo sobre a pradaria açucarada."
+      })[context.language]
     }),
     mode,
     roundDurationMs,
@@ -624,10 +627,13 @@ export const serverGame: ServerGame<RuntimeState, FlatterfluffInput, Flatterfluf
     const freshState = createRuntimeState(context);
     return transitionRoundState(freshState, "playing", context.now, {
       startedAt: context.now,
-      message:
-        context.language === "en"
-          ? "Aim, fire, and watch your magazine!"
-          : "Zielen, feuern und das Magazin im Blick behalten!"
+      message: ({
+        de: "Zielen, feuern und das Magazin im Blick behalten!",
+        en: "Aim, fire, and watch your magazine!",
+        es: "¡Apunta, dispara y vigila el cargador!",
+        fr: "Visez, tirez et surveillez votre chargeur !",
+        "pt-BR": "Mire, atire e fique de olho no carregador!"
+      })[context.language]
     });
   },
   handleInput(state, input, context) {
@@ -680,10 +686,7 @@ export const serverGame: ServerGame<RuntimeState, FlatterfluffInput, Flatterfluf
       const leader = [...nextState.players].sort((left, right) => right.score - left.score)[0];
       return transitionRoundState(nextState, "locked", context.now, {
         durationMs: phaseTimings.lockedMs,
-        message:
-          context.language === "en"
-            ? `${leader?.name ?? "The top shot"} leads the sugar prairie.`
-            : `${leader?.name ?? "Der beste Schuetze"} fuehrt in der Zuckerpraerie.`
+        message: `${leader?.name ?? ({ de: "Der beste Schütze", en: "The top shot", es: "El mejor tirador", fr: "Le meilleur tireur", "pt-BR": "O melhor atirador" })[context.language]} ${({ de: "führt in der Zuckerprärie.", en: "leads the sugar prairie.", es: "lidera la pradera de azúcar.", fr: "mène dans la prairie sucrée.", "pt-BR": "lidera a pradaria açucarada." })[context.language]}`
       });
     }
 
@@ -693,7 +696,7 @@ export const serverGame: ServerGame<RuntimeState, FlatterfluffInput, Flatterfluf
     return state.phase === "locked";
   },
   buildScore(state, context) {
-    return buildScore(state).map(entry => ({ ...entry, reason: context.language === "en" ? "Flutterfluff score" : "Flatterfluff Punkte" }));
+    return buildScore(state).map(entry => ({ ...entry, reason: ({ de: "Flatterfluff Punkte", en: "Flutterfluff score", es: "Puntos de Flatterfluff", fr: "Points de Flatterfluff", "pt-BR": "Pontos do Flatterfluff" })[context.language] }));
   },
   toPublicState(state) {
     return toPublicState(state);

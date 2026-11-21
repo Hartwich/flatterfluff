@@ -1,11 +1,10 @@
 import { flatterfluffManifest } from "../manifest.js";
+import type { SupportedLanguage } from "@open-party-lab/game-core";
 import type {
   FlatterfluffAimInput,
   FlatterfluffShootInput,
   FlatterfluffState
 } from "../protocol.js";
-
-type SupportedLanguage = "de" | "en";
 
 interface ControllerActionButtonModel {
   id: string;
@@ -68,7 +67,10 @@ export function buildFlatterfluffControllerModel(
   context: ControllerGameRenderContext
 ): VirtualJoystickLayoutModel {
   const language = context.state.room?.language ?? context.state.preferredLanguage;
-  const en = language === "en";
+  const words = {
+    de: { aim: "ZIEL", wait: "WARTEN", fire: "FEUER" }, en: { aim: "AIM", wait: "WAIT", fire: "FIRE" },
+    es: { aim: "APUNTAR", wait: "ESPERA", fire: "DISPARAR" }, fr: { aim: "VISER", wait: "ATTENDS", fire: "TIRER" }, "pt-BR": { aim: "MIRAR", wait: "AGUARDE", fire: "ATIRAR" }
+  }[language ?? "de"];
   const playerId = context.state.player?.id ?? "";
   const gameState = (context.state.game?.state ?? null) as FlatterfluffState | null;
   const player = gameState?.players.find((entry) => entry.playerId === playerId);
@@ -79,17 +81,17 @@ export function buildFlatterfluffControllerModel(
     (gameState?.serverNow ?? 0) < player.reloadEndsAt;
   return {
     kind: "virtual_joystick",
-    title: flatterfluffManifest.translations[en ? "en" : "de"].displayName,
+    title: flatterfluffManifest.translations[language ?? "de"].displayName,
     cleanChrome: true,
     disabled: !playing,
     accentColor: player?.color ?? context.state.player?.color ?? "#22d3ee",
     resetKey: `${context.state.game?.roundNumber ?? 0}:${context.state.game?.phase ?? "idle"}`,
-    centerLabel: en ? "AIM" : "ZIEL",
+    centerLabel: words.aim,
     actionButtonColumns: 1,
     actionButtons: [
       {
         id: "shoot",
-        label: reloading ? (en ? "WAIT" : "WARTEN") : en ? "FIRE" : "FEUER",
+        label: reloading ? words.wait : words.fire,
         accentColor: "#f97316",
         hapticPattern: 45,
         disabled: !playing || reloading,
