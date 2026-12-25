@@ -17,6 +17,7 @@ interface HostAppStateLike {
   game?: {
     state?: unknown;
     phase?: string;
+    roundNumber?: number;
   } | null;
   room?: {
     language?: SupportedLanguage;
@@ -61,7 +62,9 @@ export class FlatterfluffHostScene extends Phaser.Scene {
   private visualEventIds = new Set<number>();
   private state: FlatterfluffState | null = null;
   private language: SupportedLanguage = "de";
-  private readonly audio = new FlatterfluffAudioRig();
+  private awaitingFirstState = true;
+  private lastRoundNumber: number | null = null;
+  private audio?: FlatterfluffAudioRig;
 
   constructor() {
     super(flatterfluffManifest.hostView);
@@ -78,6 +81,9 @@ export class FlatterfluffHostScene extends Phaser.Scene {
   }
 
   create(): void {
+    this.resetSceneState();
+    this.audio = new FlatterfluffAudioRig();
+
     this.background = this.add.image(0, 0, "flatterfluff-background").setOrigin(0).setDepth(0);
     this.overlay = this.add.graphics().setDepth(100);
     this.createHudText();
@@ -85,8 +91,18 @@ export class FlatterfluffHostScene extends Phaser.Scene {
 
     const client = this.registry.get("hostClient") as HostClientLike;
     this.unsubscribe = client.subscribe((appState) => {
+      const roundNumber = appState.game?.roundNumber ?? null;
+      if (roundNumber !== null && this.lastRoundNumber !== null && roundNumber !== this.lastRoundNumber) {
+        this.visualEventIds.clear();
+        this.audio?.reset();
+      }
+      if (roundNumber !== null) {
+        this.lastRoundNumber = roundNumber;
+      }
+
       // Intro and result screens belong to this game, not the platform.
       if (renderRoundScreens(this, appState)) {
+        this.awaitingFirstState = false;
         return;
       }
 
@@ -96,8 +112,19 @@ export class FlatterfluffHostScene extends Phaser.Scene {
         return;
       }
       this.state = nextState;
-      this.audio.sync(nextState);
-      this.consumeVisualEvents(nextState.events);
+      if (this.awaitingFirstState) {
+        // Scene started or restarted mid-round (e.g. theme toggle or reload):
+        // seed existing event history so old hits and sounds do not replay.
+        this.awaitingFirstState = false;
+        this.visualEventIds.clear();
+        for (const event of nextState.events) {
+          this.visualEventIds.add(event.id);
+        }
+        this.audio?.seed(nextState.events);
+      } else {
+        this.audio?.sync(nextState);
+        this.consumeVisualEvents(nextState.events);
+      }
       this.renderState();
     });
 
@@ -105,10 +132,28 @@ export class FlatterfluffHostScene extends Phaser.Scene {
       this.unsubscribe?.();
       this.unsubscribe = undefined;
       this.scale.off(Phaser.Scale.Events.RESIZE, this.handleResize, this);
-      this.audio.destroy();
-      this.targetSprites.clear();
-      this.aimLabels.clear();
+      this.resetSceneState();
     });
+  }
+
+  private resetSceneState(): void {
+    this.audio?.destroy();
+    this.audio = undefined;
+    this.background = undefined;
+    this.overlay = undefined;
+    this.titleText = undefined;
+    this.timerText = undefined;
+    this.timerLabel = undefined;
+    this.modeText = undefined;
+    this.scoreboardLabel = undefined;
+    this.scoreboardTexts = [];
+    this.ammoTexts = [];
+    this.targetSprites.clear();
+    this.aimLabels.clear();
+    this.visualEventIds.clear();
+    this.state = null;
+    this.awaitingFirstState = true;
+    this.lastRoundNumber = null;
   }
 
   private createHudText(): void {
@@ -291,6 +336,9 @@ export class FlatterfluffHostScene extends Phaser.Scene {
     const sortedPlayers = [...state.players].sort((left, right) => right.score - left.score);
     sortedPlayers.forEach((player, index) => {
       const text = this.scoreboardTexts[index];
+      if (!text) {
+        return;
+      }
       text
         .setVisible(true)
         .setText(`${index + 1}. ${player.name.slice(0, 14)}   ${player.score}`)
@@ -312,13 +360,21 @@ export class FlatterfluffHostScene extends Phaser.Scene {
     const ammoPanelY = height - ammoPanelHeight - (compact ? 10 : 18);
     this.drawWoodPanel(graphics, ammoPanelX, ammoPanelY, ammoPanelWidth, ammoPanelHeight);
 
+    const activePlayerIds = new Set(state.players.map((player) => player.playerId));
+    for (const [playerId, label] of this.aimLabels) {
+      if (!activePlayerIds.has(playerId)) {
+        label.destroy();
+        this.aimLabels.delete(playerId);
+      }
+    }
+
     state.players.forEach((player, index) => {
       const rowY = ammoPanelY + 13 + index * ammoRowHeight;
       const startX = ammoPanelX + (compact ? 120 : 170);
       const cartridgeWidth = compact ? 13 : 16;
       const gap = compact ? 7 : 9;
       this.ammoTexts[index]
-        .setVisible(true)
+        ?.setVisible(true)
         .setText(
           `${player.name.slice(0, compact ? 9 : 14)}  ${player.reloadEndsAt ? words.reload : player.score}`
         )
