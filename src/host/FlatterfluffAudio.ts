@@ -37,6 +37,17 @@ export class FlatterfluffAudioRig {
     this.noise = null;
   }
 
+  reset(): void {
+    this.knownEventIds.clear();
+  }
+
+  seed(events: readonly FlatterfluffGameEvent[]): void {
+    this.knownEventIds.clear();
+    for (const event of events) {
+      this.knownEventIds.add(event.id);
+    }
+  }
+
   sync(state: FlatterfluffState): void {
     for (const event of state.events) {
       if (this.knownEventIds.has(event.id)) {

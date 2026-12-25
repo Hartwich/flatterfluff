@@ -669,6 +669,20 @@ export const serverGame: ServerGame<RuntimeState, FlatterfluffInput, Flatterfluf
 
     return resolveShot(nextState, playerIndex);
   },
+  onPause(state) {
+    if (!state.players.some((player) => player.aimInputX !== 0 || player.aimInputY !== 0)) {
+      return state;
+    }
+
+    return {
+      ...state,
+      players: state.players.map((player) =>
+        player.aimInputX === 0 && player.aimInputY === 0
+          ? player
+          : { ...player, aimInputX: 0, aimInputY: 0 }
+      )
+    };
+  },
   tick(state, deltaMs, context) {
     if (state.phase !== "playing") {
       return state;
