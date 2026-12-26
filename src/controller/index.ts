@@ -75,6 +75,7 @@ export function buildFlatterfluffControllerModel(
   const gameState = (context.state.game?.state ?? null) as FlatterfluffState | null;
   const player = gameState?.players.find((entry) => entry.playerId === playerId);
   const playing = context.state.game?.phase === "playing";
+  const canPlay = playing && Boolean(player);
   const reloading =
     player?.reloadEndsAt !== null &&
     player?.reloadEndsAt !== undefined &&
@@ -83,7 +84,7 @@ export function buildFlatterfluffControllerModel(
     kind: "virtual_joystick",
     title: flatterfluffManifest.translations[language ?? "de"].displayName,
     cleanChrome: true,
-    disabled: !playing,
+    disabled: !canPlay,
     accentColor: player?.color ?? context.state.player?.color ?? "#22d3ee",
     resetKey: `${context.state.game?.roundNumber ?? 0}:${context.state.game?.phase ?? "idle"}`,
     centerLabel: words.aim,
@@ -94,16 +95,16 @@ export function buildFlatterfluffControllerModel(
         label: reloading ? words.wait : words.fire,
         accentColor: "#f97316",
         hapticPattern: 45,
-        disabled: !playing || reloading,
+        disabled: !canPlay || reloading,
         onPress: () => {
-          if (playerId) {
+          if (playerId && canPlay) {
             context.onInput(createShootInput(playerId));
           }
         }
       }
     ],
     onMoveChange: (moveX, moveY) => {
-      if (playerId) {
+      if (playerId && (canPlay || (moveX === 0 && moveY === 0))) {
         context.onInput(createAimInput(playerId, moveX, moveY));
       }
     }
