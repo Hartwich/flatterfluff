@@ -479,15 +479,26 @@ function resolveShot(state: RuntimeState, playerIndex: number): RuntimeState {
   return nextState;
 }
 
-function tickPlayers(state: RuntimeState, deltaMs: number): RuntimeState {
+function tickPlayers(
+  state: RuntimeState,
+  deltaMs: number,
+  disconnectedIds: ReadonlySet<string>
+): RuntimeState {
   const seconds = deltaMs / 1_000;
   let nextState = {
     ...state,
-    players: state.players.map((player) => ({
-      ...player,
-      aimX: clamp(player.aimX + player.aimInputX * aimSpeedPerSecond * seconds, 0.035, 0.965),
-      aimY: clamp(player.aimY + player.aimInputY * aimSpeedPerSecond * seconds, 0.15, 0.86)
-    }))
+    players: state.players.map((player) => {
+      if (disconnectedIds.has(player.playerId)) {
+        return player.aimInputX === 0 && player.aimInputY === 0
+          ? player
+          : { ...player, aimInputX: 0, aimInputY: 0 };
+      }
+      return {
+        ...player,
+        aimX: clamp(player.aimX + player.aimInputX * aimSpeedPerSecond * seconds, 0.035, 0.965),
+        aimY: clamp(player.aimY + player.aimInputY * aimSpeedPerSecond * seconds, 0.15, 0.86)
+      };
+    })
   };
 
   for (let index = 0; index < nextState.players.length; index += 1) {
@@ -571,6 +582,17 @@ function tickTargets(state: RuntimeState, deltaMs: number): RuntimeState {
   return nextState;
 }
 
+function toPublicPlayer(player: RuntimePlayer): FlatterfluffPlayerState {
+  const {
+    aimInputX: _aimInputX,
+    aimInputY: _aimInputY,
+    nextShotAt: _nextShotAt,
+    lastHitAt: _lastHitAt,
+    ...publicPlayer
+  } = player;
+  return publicPlayer;
+}
+
 function toPublicState(state: RuntimeState): FlatterfluffState {
   return {
     mode: state.mode,
@@ -582,11 +604,37 @@ function toPublicState(state: RuntimeState): FlatterfluffState {
       ({ vx: _vx, baseY: _baseY, wobblePhase: _wobblePhase, wobbleSpeed: _wobbleSpeed, spawnedAtMs: _spawnedAtMs, growthDurationMs: _growthDurationMs, expiresAtMs: _expiresAtMs, ...target }) =>
         target
     ),
-    players: state.players.map(
-      ({ aimInputX: _aimInputX, aimInputY: _aimInputY, nextShotAt: _nextShotAt, lastHitAt: _lastHitAt, ...player }) =>
-        player
-    ),
+    players: state.players.map(toPublicPlayer),
     events: state.events,
+    totalHits: state.totalHits
+  };
+}
+
+function toControllerState(
+  state: RuntimeState,
+  playerId?: string
+): FlatterfluffState {
+  const localPlayer = playerId
+    ? state.players.find((player) => player.playerId === playerId)
+    : undefined;
+
+  return {
+    mode: state.mode,
+    roundDurationMs: state.roundDurationMs,
+    elapsedMs: state.elapsedMs,
+    remainingMs: state.remainingMs,
+    serverNow: state.serverNow,
+    targets: [],
+    players: localPlayer
+      ? [toPublicPlayer(localPlayer)]
+      : playerId
+        ? []
+        : state.players.map((player) => ({
+            ...toPublicPlayer(player),
+            aimX: 0.5,
+            aimY: 0.5
+          })),
+    events: [],
     totalHits: state.totalHits
   };
 }
@@ -646,10 +694,14 @@ export const serverGame: ServerGame<RuntimeState, FlatterfluffInput, Flatterfluf
       return state;
     }
 
+    if (context.players.find((player) => player.id === input.playerId)?.connected === false) {
+      return state;
+    }
+
     let nextState: RuntimeState = {
       ...state,
       serverNow: context.now,
-      updatedAt: input.sentAt ?? context.now
+      updatedAt: context.now
     };
 
     if (input.type === "aim") {
@@ -688,12 +740,15 @@ export const serverGame: ServerGame<RuntimeState, FlatterfluffInput, Flatterfluf
       return state;
     }
 
+    const disconnectedIds = new Set(
+      context.players.filter((player) => player.connected === false).map((player) => player.id)
+    );
     let nextState: RuntimeState = {
       ...state,
       serverNow: context.now,
       updatedAt: context.now
     };
-    nextState = tickPlayers(nextState, deltaMs);
+    nextState = tickPlayers(nextState, deltaMs, disconnectedIds);
     nextState = tickTargets(nextState, deltaMs);
 
     if (nextState.mode === "timed" && nextState.remainingMs === 0) {
@@ -716,6 +771,9 @@ export const serverGame: ServerGame<RuntimeState, FlatterfluffInput, Flatterfluf
     return toPublicState(state);
   },
   toControllerState(state) {
-    return toPublicState(state);
+    return toControllerState(state);
+  },
+  toControllerStateForPlayer(state, _context, playerId) {
+    return toControllerState(state, playerId);
   }
 };

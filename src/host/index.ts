@@ -46,6 +46,56 @@ function formatTime(remainingMs: number | null): string {
   return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
 }
 
+interface CachedTextState {
+  text?: string;
+  fontSize?: number;
+  color?: string;
+  x?: number;
+  y?: number;
+  visible?: boolean;
+}
+
+const textStateCache = new WeakMap<Phaser.GameObjects.Text, CachedTextState>();
+
+function updateCachedText(
+  target: Phaser.GameObjects.Text | undefined,
+  next: CachedTextState
+): void {
+  if (!target) {
+    return;
+  }
+  let cached = textStateCache.get(target);
+  if (!cached) {
+    cached = {};
+    textStateCache.set(target, cached);
+  }
+  if (next.visible !== undefined && cached.visible !== next.visible) {
+    cached.visible = next.visible;
+    target.setVisible(next.visible);
+  }
+  if (next.text !== undefined && cached.text !== next.text) {
+    cached.text = next.text;
+    target.setText(next.text);
+  }
+  if (next.fontSize !== undefined && cached.fontSize !== next.fontSize) {
+    cached.fontSize = next.fontSize;
+    target.setFontSize(next.fontSize);
+  }
+  if (next.color !== undefined && cached.color !== next.color) {
+    cached.color = next.color;
+    target.setColor(next.color);
+  }
+  if (
+    next.x !== undefined &&
+    next.y !== undefined &&
+    (cached.x !== next.x || cached.y !== next.y)
+  ) {
+    cached.x = next.x;
+    cached.y = next.y;
+    target.setPosition(next.x, next.y);
+  }
+}
+
 export class FlatterfluffHostScene extends Phaser.Scene {
   private unsubscribe?: () => void;
   private background?: Phaser.GameObjects.Image;
@@ -65,6 +115,9 @@ export class FlatterfluffHostScene extends Phaser.Scene {
   private awaitingFirstState = true;
   private lastRoundNumber: number | null = null;
   private audio?: FlatterfluffAudioRig;
+  private performanceMode = false;
+  private performanceModeHandler?: (event: Event) => void;
+  private activeEffectCount = 0;
 
   constructor() {
     super(flatterfluffManifest.hostView);
@@ -83,11 +136,24 @@ export class FlatterfluffHostScene extends Phaser.Scene {
   create(): void {
     this.resetSceneState();
     this.audio = new FlatterfluffAudioRig();
+    this.performanceMode =
+      typeof document !== "undefined" &&
+      document.documentElement.getAttribute("data-opl-performance-mode") === "1";
 
     this.background = this.add.image(0, 0, "flatterfluff-background").setOrigin(0).setDepth(0);
     this.overlay = this.add.graphics().setDepth(100);
     this.createHudText();
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleResize, this);
+
+    if (typeof window !== "undefined") {
+      this.performanceModeHandler = (event: Event) => {
+        this.performanceMode = Boolean(
+          (event as CustomEvent<{ enabled?: boolean }>).detail?.enabled
+        );
+        this.applyPerformanceMode();
+      };
+      window.addEventListener("opl:performance-mode-change", this.performanceModeHandler);
+    }
 
     const client = this.registry.get("hostClient") as HostClientLike;
     this.unsubscribe = client.subscribe((appState) => {
@@ -129,11 +195,26 @@ export class FlatterfluffHostScene extends Phaser.Scene {
     });
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      if (typeof window !== "undefined" && this.performanceModeHandler) {
+        window.removeEventListener("opl:performance-mode-change", this.performanceModeHandler);
+        this.performanceModeHandler = undefined;
+      }
       this.unsubscribe?.();
       this.unsubscribe = undefined;
       this.scale.off(Phaser.Scale.Events.RESIZE, this.handleResize, this);
       this.resetSceneState();
     });
+  }
+
+  private applyPerformanceMode(): void {
+    if (!this.titleText) {
+      return;
+    }
+    if (this.performanceMode) {
+      this.titleText.setShadow(0, 0, "#2b1308", 0, false, false);
+    } else {
+      this.titleText.setShadow(0, 7, "#2b1308", 0, false, true);
+    }
   }
 
   private resetSceneState(): void {
@@ -154,6 +235,7 @@ export class FlatterfluffHostScene extends Phaser.Scene {
     this.state = null;
     this.awaitingFirstState = true;
     this.lastRoundNumber = null;
+    this.activeEffectCount = 0;
   }
 
   private createHudText(): void {
@@ -163,7 +245,9 @@ export class FlatterfluffHostScene extends Phaser.Scene {
       color: "#ffd449",
       stroke: "#4a1f0b",
       strokeThickness: 9,
-      shadow: { color: "#2b1308", blur: 0, offsetX: 0, offsetY: 7, fill: true },
+      ...(this.performanceMode
+        ? {}
+        : { shadow: { color: "#2b1308", blur: 0, offsetX: 0, offsetY: 7, fill: true } }),
       align: "center"
     };
     const labelStyle: Phaser.Types.GameObjects.Text.TextStyle = {
@@ -300,11 +384,13 @@ export class FlatterfluffHostScene extends Phaser.Scene {
       compact ? 126 : 154
     );
 
-    this.titleText
-      ?.setText(flatterfluffManifest.translations[this.language].displayName.toUpperCase())
-      .setPosition(width / 2, compact ? 8 : 12)
-      .setFontSize(compact ? 42 : 58)
-      .setVisible(width >= 900);
+    updateCachedText(this.titleText, {
+      text: flatterfluffManifest.translations[this.language].displayName.toUpperCase(),
+      x: width / 2,
+      y: compact ? 8 : 12,
+      fontSize: compact ? 42 : 58,
+      visible: width >= 900
+    });
     const words = {
       de: { time: "ZEIT", endless: "ENDLOS", timed: "ZEITJAGD", score: "PUNKTE", reload: "NACHLADEN", ammo: "MUNITION!" },
       en: { time: "TIME", endless: "ENDLESS", timed: "TIMED", score: "SCORE", reload: "RELOADING", ammo: "AMMO!" },
@@ -312,26 +398,30 @@ export class FlatterfluffHostScene extends Phaser.Scene {
       fr: { time: "TEMPS", endless: "SANS FIN", timed: "CHRONO", score: "SCORE", reload: "RECHARGEMENT", ammo: "MUNITIONS !" },
       "pt-BR": { time: "TEMPO", endless: "SEM FIM", timed: "CRONOMETRADO", score: "PONTOS", reload: "RECARREGANDO", ammo: "MUNIÇÃO!" }
     }[this.language];
-    this.timerLabel
-      ?.setText(words.time)
-      .setPosition(margin + leftWidth / 2 + (compact ? 14 : 18), top + 8)
-      .setFontSize(compact ? 15 : 17);
-    this.timerText
-      ?.setText(formatTime(state.remainingMs))
-      .setPosition(margin + leftWidth / 2, top + (compact ? 29 : 33))
-      .setFontSize(compact ? 28 : 34);
-    this.modeText
-      ?.setText(
-        state.mode === "endless"
-          ? words.endless
-          : words.timed
-      )
-      .setPosition(margin + leftWidth / 2, top + (compact ? 69 : 82))
-      .setFontSize(compact ? 13 : 15);
-    this.scoreboardLabel
-      ?.setText(words.score)
-      .setPosition(width - boardWidth / 2 - margin, top + 8)
-      .setFontSize(compact ? 14 : 16);
+    updateCachedText(this.timerLabel, {
+      text: words.time,
+      x: margin + leftWidth / 2 + (compact ? 14 : 18),
+      y: top + 8,
+      fontSize: compact ? 15 : 17
+    });
+    updateCachedText(this.timerText, {
+      text: formatTime(state.remainingMs),
+      x: margin + leftWidth / 2,
+      y: top + (compact ? 29 : 33),
+      fontSize: compact ? 28 : 34
+    });
+    updateCachedText(this.modeText, {
+      text: state.mode === "endless" ? words.endless : words.timed,
+      x: margin + leftWidth / 2,
+      y: top + (compact ? 69 : 82),
+      fontSize: compact ? 13 : 15
+    });
+    updateCachedText(this.scoreboardLabel, {
+      text: words.score,
+      x: width - boardWidth / 2 - margin,
+      y: top + 8,
+      fontSize: compact ? 14 : 16
+    });
 
     const sortedPlayers = [...state.players].sort((left, right) => right.score - left.score);
     sortedPlayers.forEach((player, index) => {
@@ -339,18 +429,17 @@ export class FlatterfluffHostScene extends Phaser.Scene {
       if (!text) {
         return;
       }
-      text
-        .setVisible(true)
-        .setText(`${index + 1}. ${player.name.slice(0, 14)}   ${player.score}`)
-        .setColor(player.color)
-        .setPosition(
-          width - boardWidth - margin + 18,
-          top + (compact ? 30 : 34) + index * (compact ? 17 : 20)
-        )
-        .setFontSize(compact ? 13 : 15);
+      updateCachedText(text, {
+        visible: true,
+        text: `${index + 1}. ${player.name.slice(0, 14)}   ${player.score}`,
+        color: player.color,
+        x: width - boardWidth - margin + 18,
+        y: top + (compact ? 30 : 34) + index * (compact ? 17 : 20),
+        fontSize: compact ? 13 : 15
+      });
     });
     for (let index = sortedPlayers.length; index < this.scoreboardTexts.length; index += 1) {
-      this.scoreboardTexts[index].setVisible(false);
+      updateCachedText(this.scoreboardTexts[index], { visible: false });
     }
 
     const ammoRowHeight = compact ? 32 : 38;
@@ -373,14 +462,14 @@ export class FlatterfluffHostScene extends Phaser.Scene {
       const startX = ammoPanelX + (compact ? 120 : 170);
       const cartridgeWidth = compact ? 13 : 16;
       const gap = compact ? 7 : 9;
-      this.ammoTexts[index]
-        ?.setVisible(true)
-        .setText(
-          `${player.name.slice(0, compact ? 9 : 14)}  ${player.reloadEndsAt ? words.reload : player.score}`
-        )
-        .setColor(player.color)
-        .setPosition(ammoPanelX + 16, rowY)
-        .setFontSize(compact ? 13 : 16);
+      updateCachedText(this.ammoTexts[index], {
+        visible: true,
+        text: `${player.name.slice(0, compact ? 9 : 14)}  ${player.reloadEndsAt ? words.reload : player.score}`,
+        color: player.color,
+        x: ammoPanelX + 16,
+        y: rowY,
+        fontSize: compact ? 13 : 16
+      });
 
       for (let ammoIndex = 0; ammoIndex < player.maxAmmo; ammoIndex += 1) {
         const x = startX + ammoIndex * (cartridgeWidth + gap);
@@ -406,13 +495,15 @@ export class FlatterfluffHostScene extends Phaser.Scene {
           .setDepth(104);
         this.aimLabels.set(player.playerId, label);
       }
-      label
-        .setText(player.name)
-        .setColor(player.color)
-        .setPosition(player.aimX * width, player.aimY * height + (compact ? 23 : 28));
+      updateCachedText(label, {
+        text: player.name,
+        color: player.color,
+        x: player.aimX * width,
+        y: player.aimY * height + (compact ? 23 : 28)
+      });
     });
     for (let index = state.players.length; index < this.ammoTexts.length; index += 1) {
-      this.ammoTexts[index].setVisible(false);
+      updateCachedText(this.ammoTexts[index], { visible: false });
     }
   }
 
@@ -462,25 +553,36 @@ export class FlatterfluffHostScene extends Phaser.Scene {
   }
 
   private spawnEventEffect(event: FlatterfluffGameEvent): void {
+    if (this.performanceMode && this.activeEffectCount >= 6) {
+      return;
+    }
+
     const width = this.scale.width;
     const height = this.scale.height;
     const x = event.x * width;
     const y = event.y * height;
-    const texture =
-      event.kind === "ammo" ? "flatterfluff-cartridges" : "flatterfluff-sugar-puff";
-    const effect = this.add.image(x, y, texture).setDepth(80).setScale(0.16).setAlpha(0.95);
-    const targetScale = event.kind === "ammo" ? 0.34 : 0.42;
-    this.tweens.add({
-      targets: effect,
-      scale: targetScale,
-      alpha: 0,
-      y: y - 36,
-      duration: event.kind === "ammo" ? 850 : 620,
-      ease: "Cubic.Out",
-      onComplete: () => effect.destroy()
-    });
 
-      const label =
+    if (!this.performanceMode) {
+      const texture =
+        event.kind === "ammo" ? "flatterfluff-cartridges" : "flatterfluff-sugar-puff";
+      const effect = this.add.image(x, y, texture).setDepth(80).setScale(0.16).setAlpha(0.95);
+      const targetScale = event.kind === "ammo" ? 0.34 : 0.42;
+      this.activeEffectCount += 1;
+      this.tweens.add({
+        targets: effect,
+        scale: targetScale,
+        alpha: 0,
+        y: y - 36,
+        duration: event.kind === "ammo" ? 850 : 620,
+        ease: "Cubic.Out",
+        onComplete: () => {
+          this.activeEffectCount = Math.max(0, this.activeEffectCount - 1);
+          effect.destroy();
+        }
+      });
+    }
+
+    const label =
       event.kind === "ammo"
         ? ({ de: "MUNITION!", en: "AMMO!", es: "¡MUNICIÓN!", fr: "MUNITIONS !", "pt-BR": "MUNIÇÃO!" })[this.language]
         : event.kind === "armor"
@@ -493,17 +595,21 @@ export class FlatterfluffHostScene extends Phaser.Scene {
         fontStyle: "bold",
         color: event.kind === "ammo" ? "#ffd43b" : "#ffffff",
         stroke: "#4a1f0b",
-        strokeThickness: 7
+        strokeThickness: this.performanceMode ? 4 : 7
       })
       .setOrigin(0.5)
       .setDepth(90);
+    this.activeEffectCount += 1;
     this.tweens.add({
       targets: text,
-      y: y - 82,
+      y: y - (this.performanceMode ? 62 : 82),
       alpha: 0,
-      duration: 880,
+      duration: this.performanceMode ? 520 : 880,
       ease: "Quad.Out",
-      onComplete: () => text.destroy()
+      onComplete: () => {
+        this.activeEffectCount = Math.max(0, this.activeEffectCount - 1);
+        text.destroy();
+      }
     });
   }
 }

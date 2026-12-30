@@ -69,6 +69,11 @@ export const flatterfluffManifest = {
   visual: { accent: "#c98a9a", icon: "bird", eyebrow: "Flap" },
   audio: { track: { profile: "sugarCountry", bpm: 108, rootMidi: 50, masterGain: 0.13 } },
   controllerChrome: { bare: true },
+  broadcast: {
+    hostStateIntervalMs: 33,
+    controllerStateIntervalMs: 110,
+    deferInputBroadcastToTick: true
+  },
 } as const satisfies GameManifest;
 
 export const manifest = flatterfluffManifest;
